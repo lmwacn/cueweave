@@ -5,8 +5,20 @@ import { normalizeMargins } from "./margins.js";
   const STORAGE_KEY = "cueweave-teleprompter-v4";
   const LOCAL_VIEW_KEY = "cueweave-local-view-v4";
   const GAMEPAD_BINDINGS_KEY = "cueweave-gamepad-bindings-v1";
-  // 标准映射的 A、方向键上、B、方向键下，前两项向上滚动，后两项向下。
-  const DEFAULT_GAMEPAD_BINDINGS = [0, 12, 1, 13];
+  const GAMEPAD_ACTIONS = [
+    { id: "scrollUp", label: "向上滚动", defaults: [0, 12] },
+    { id: "scrollDown", label: "向下滚动", defaults: [1, 13] },
+    { id: "togglePlayback", label: "播放 / 暂停", run: togglePlayback },
+    { id: "play", label: "开始播放", run: () => { if (!isPlaying) togglePlayback(); } },
+    { id: "pause", label: "暂停播放", run: () => { if (isPlaying) togglePlayback(); } },
+    { id: "speedUp", label: "加快速度", run: () => changeSpeed(5) },
+    { id: "speedDown", label: "减慢速度", run: () => changeSpeed(-5) },
+    { id: "backToTop", label: "回到开头", run: backToTop },
+    { id: "reverseScroll", label: "翻转滚动方向", run: toggleScrollDirection },
+    { id: "focus", label: "切换专注模式", run: toggleFocus },
+    { id: "mirrorHorizontal", label: "左右镜像", run: () => toggleMirror("mirrorHorizontal") },
+    { id: "mirrorVertical", label: "上下镜像", run: () => toggleMirror("mirrorVertical") }
+  ];
   const GAMEPAD_BUTTON_LABELS = ["A", "B", "X", "Y", "LB", "RB", "LT", "RT", "返回键", "菜单键",
     "左摇杆按键", "右摇杆按键", "方向键 ↑", "方向键 ↓", "方向键 ←", "方向键 →", "主键"];
   const DRAFT_DB_NAME = "cueweave-drafts-v4";
@@ -370,7 +382,7 @@ import { normalizeMargins } from "./margins.js";
   }
 
   function updateMirrorPermissions() {
-    const disabled = localView.followRoomMirror && !hasPermission("editAppearance");
+    const disabled = localView.followRoomMirror && (!hasPermission("editAppearance") || sync?.room?.liveLocked === true);
     $("mirrorHorizontal").disabled = disabled;
     $("mirrorVertical").disabled = disabled;
     elements.displayMirrorHorizontal.disabled = disabled;
@@ -389,7 +401,7 @@ import { normalizeMargins } from "./margins.js";
 
   function toggleMirror(key) {
     if (localView.followRoomMirror) {
-      if (!hasPermission("editAppearance")) return;
+      if (!hasPermission("editAppearance") || sync?.room?.liveLocked) return;
       state[key] = !state[key];
       saveState([key]);
     } else {
@@ -400,7 +412,7 @@ import { normalizeMargins } from "./margins.js";
   }
 
   function toggleScrollDirection() {
-    if (!hasPermission("editAppearance")) return;
+    if (!hasPermission("editAppearance") || sync?.room?.liveLocked) return;
     const anchor = getLineAnchor();
     state.reverseScroll = !state.reverseScroll;
     applyState();
@@ -642,25 +654,36 @@ import { normalizeMargins } from "./margins.js";
     }, remaining);
   }
 
-  function loadGamepadBindings() {
-    try {
-      const saved = JSON.parse(localStorage.getItem(GAMEPAD_BINDINGS_KEY));
-      if (Array.isArray(saved) && saved.length === DEFAULT_GAMEPAD_BINDINGS.length
-        && saved.every((button) => Number.isSafeInteger(button) && button >= 0)
-        && new Set(saved).size === saved.length) return saved;
-    } catch {}
-    return [...DEFAULT_GAMEPAD_BINDINGS];
+  function defaultGamepadBindings() {
+    return Object.fromEntries(GAMEPAD_ACTIONS.map(({ id, defaults = [] }) => [id, [...defaults]]));
   }
 
-  function bindGamepadScroll() {
+  function loadGamepadBindings() {
+    const defaults = defaultGamepadBindings();
+    try {
+      const saved = JSON.parse(localStorage.getItem(GAMEPAD_BINDINGS_KEY));
+      const bindings = Array.isArray(saved) && saved.length === 4
+        ? { ...defaults, scrollUp: saved.slice(0, 2), scrollDown: saved.slice(2) }
+        : Object.fromEntries(GAMEPAD_ACTIONS.map(({ id }) => [id, saved?.[id] ?? defaults[id]]));
+      const groups = Object.values(bindings);
+      if (groups.every(Array.isArray)) {
+        const buttons = groups.flat();
+        if (buttons.every((button) => Number.isSafeInteger(button) && button >= 0)
+          && new Set(buttons).size === buttons.length) return bindings;
+      }
+    } catch {}
+    return defaults;
+  }
+
+  function bindGamepadControls() {
     const dialog = $("gamepadDialog");
-    const slots = [...dialog.querySelectorAll("[data-gamepad-binding]")];
+    const list = $("gamepadBindings");
     const status = $("gamepadStatus");
     const available = window.isSecureContext && typeof navigator.getGamepads === "function";
     let bindings = loadGamepadBindings();
-    let captureSlot = null;
+    let capture = null;
     let pressed = [];
-    let gamepadConnected = false;
+    let gamepad = null;
     let waitForRelease = false;
     let notice = "";
     let frame = null;
@@ -670,36 +693,87 @@ import { normalizeMargins } from "./margins.js";
     function renderStatus() {
       const message = !window.isSecureContext ? "请通过 HTTPS 或本机 localhost 打开页面。"
         : !available ? "当前浏览器无法读取手柄。"
-        : captureSlot !== null ? "请按下要绑定的手柄按键。"
-        : notice || (gamepadConnected ? "手柄已连接。" : "连接标准手柄后，按任意键激活。");
+        : capture ? `${capture.action.label}：请按下要绑定的手柄按键。`
+        : notice || (gamepad ? "手柄已连接。" : "连接手柄后，按任意键激活。");
       if (status.textContent !== message) status.textContent = message;
     }
 
-    function renderBindings() {
-      slots.forEach((slot, index) => {
-        const button = bindings[index];
-        const label = GAMEPAD_BUTTON_LABELS[button] ?? `按钮 ${button + 1}`;
-        const direction = index < 2 ? "向上滚动" : "向下滚动";
-        slot.textContent = label;
-        slot.setAttribute("aria-label", `${direction}，${label}`);
-        slot.setAttribute("aria-pressed", String(index === captureSlot));
-      });
+    function updateCapture() {
+      list.querySelector('[aria-pressed="true"]')?.setAttribute("aria-pressed", "false");
+      capture?.control.setAttribute("aria-pressed", "true");
       renderStatus();
     }
 
-    function saveBindings() {
-      captureSlot = null;
+    function renderBindings(focusId = document.activeElement?.id) {
+      const template = $("gamepadActionTemplate");
+      const rows = GAMEPAD_ACTIONS.map((action) => {
+        const row = template.content.firstElementChild.cloneNode(true);
+        const title = row.querySelector(".gamepad-action-label");
+        const controls = row.querySelector(".gamepad-action-controls");
+        title.id = `gamepad-${action.id}-label`;
+        title.textContent = action.label;
+        row.setAttribute("aria-labelledby", title.id);
+
+        function captureButton(control, button, label) {
+          control.id = `gamepad-${action.id}-${button ?? "add"}`;
+          control.setAttribute("aria-label", label);
+          control.setAttribute("aria-pressed", "false");
+          control.disabled = !available;
+          control.addEventListener("click", () => {
+            capture = capture?.control === control ? null : { action, button, control };
+            notice = "";
+            updateCapture();
+          });
+        }
+
+        const add = controls.querySelector("button");
+        captureButton(add, null, `添加按键：${action.label}`);
+        for (const button of bindings[action.id]) {
+          const standardLabel = !gamepad || gamepad.mapping === "standard" ? GAMEPAD_BUTTON_LABELS[button] : null;
+          const label = standardLabel ?? `按钮 ${button + 1}`;
+          const pair = $("gamepadButtonTemplate").content.firstElementChild.cloneNode(true);
+          const [rebind, remove] = pair.querySelectorAll("button");
+          rebind.textContent = label;
+          captureButton(rebind, button, `更换 ${label}：${action.label}`);
+          remove.id = `${rebind.id}-remove`;
+          remove.setAttribute("aria-label", `移除 ${label}：${action.label}`);
+          remove.addEventListener("click", () => {
+            bindings[action.id] = bindings[action.id].filter((other) => other !== button);
+            saveBindings(add.id);
+          });
+          controls.insertBefore(pair, add);
+        }
+        return row;
+      });
+      list.replaceChildren(...rows);
+      if (focusId && list.contains($(focusId))) $(focusId).focus();
+      renderStatus();
+    }
+
+    function saveBindings(focusId) {
+      capture = null;
       try {
         localStorage.setItem(GAMEPAD_BINDINGS_KEY, JSON.stringify(bindings));
         notice = "已保存到当前浏览器。";
       } catch {
         notice = "当前会话已应用，浏览器未能保存设置。";
       }
-      renderBindings();
+      renderBindings(focusId);
+    }
+
+    function acceptButton(button) {
+      const { action, button: previous } = capture;
+      for (const id of Object.keys(bindings)) {
+        bindings[id] = bindings[id].filter((other) => other !== button || id === action.id);
+      }
+      const assigned = bindings[action.id];
+      if (previous !== null && previous !== button) assigned.splice(assigned.indexOf(previous), 1);
+      if (!assigned.includes(button)) assigned.push(button);
+      saveBindings(`gamepad-${action.id}-${button}`);
     }
 
     function openSettings() {
-      captureSlot = null;
+      capture = null;
       notice = "";
       renderBindings();
       dialog.showModal();
@@ -713,24 +787,15 @@ import { normalizeMargins } from "./margins.js";
       openSettings();
     });
     $("closeGamepadButton").addEventListener("click", () => dialog.close());
-    dialog.addEventListener("keydown", (event) => {
-      if (event.key !== "Escape" || captureSlot === null) return;
+    dialog.addEventListener("cancel", (event) => {
+      if (!capture) return;
       event.preventDefault();
-      event.stopPropagation();
-      captureSlot = null;
-      renderBindings();
+      capture = null;
+      updateCapture();
     });
     $("resetGamepadButton").addEventListener("click", () => {
-      bindings = [...DEFAULT_GAMEPAD_BINDINGS];
+      bindings = defaultGamepadBindings();
       saveBindings();
-    });
-    slots.forEach((slot, index) => {
-      slot.disabled = !available;
-      slot.addEventListener("click", () => {
-        captureSlot = captureSlot === index ? null : index;
-        notice = "";
-        renderBindings();
-      });
     });
 
     function stopScrolling() {
@@ -746,32 +811,38 @@ import { normalizeMargins } from "./margins.js";
         stopScrolling();
         return;
       }
-      const gamepad = navigator.getGamepads().find((pad) => pad?.connected && pad.mapping === "standard");
+      const pads = Array.from(navigator.getGamepads());
+      const previousPad = gamepad;
+      gamepad = pads.find((pad) => pad?.connected && pad.index === previousPad?.index && pad.id === previousPad.id)
+        ?? pads.find((pad) => pad?.connected);
       if (gamepad) schedule();
-      const lastPressed = pressed;
-      pressed = gamepad?.buttons.map((button) => Boolean(button?.pressed)) ?? [];
-      gamepadConnected = Boolean(gamepad);
+      const switched = gamepad?.index !== previousPad?.index || gamepad?.id !== previousPad?.id;
+      const lastPressed = switched ? [] : pressed;
+      pressed = Array.from(gamepad?.buttons ?? [], (button) => button.pressed);
 
       if (dialog.open) {
         const button = pressed.findIndex((isPressed, index) => isPressed && !lastPressed[index]);
-        if (captureSlot !== null && button >= 0) {
-          const previousSlot = bindings.indexOf(button);
-          if (previousSlot >= 0) bindings[previousSlot] = bindings[captureSlot];
-          bindings[captureSlot] = button;
-          saveBindings();
-        }
+        if (capture && button >= 0) acceptButton(button);
+        else if (switched && !capture) renderBindings();
         waitForRelease = pressed.some(Boolean);
         renderStatus();
         stopScrolling();
         return;
       }
+      if (isInlineEditing || document.querySelector("dialog[open]") || (switched && previousPad)) {
+        waitForRelease = pressed.some(Boolean);
+        stopScrolling();
+        return;
+      }
       if (waitForRelease && pressed.some(Boolean)) return;
       waitForRelease = false;
-      const up = pressed[bindings[0]] || pressed[bindings[1]];
-      const down = pressed[bindings[2]] || pressed[bindings[3]];
-      const direction = Number(Boolean(down)) - Number(Boolean(up));
-      if (!direction || !hasPermission("controlProgress") || !state.script.trim() || isInlineEditing
-        || document.querySelector("dialog[open]")) {
+      for (const { id, run } of GAMEPAD_ACTIONS) {
+        if (run && bindings[id].some((button) => pressed[button] && !lastPressed[button])) run();
+      }
+      const up = bindings.scrollUp.some((button) => pressed[button]);
+      const down = bindings.scrollDown.some((button) => pressed[button]);
+      const direction = Number(down) - Number(up);
+      if (!direction || !hasPermission("controlProgress") || !state.script.trim()) {
         stopScrolling();
         return;
       }
@@ -794,9 +865,14 @@ import { normalizeMargins } from "./margins.js";
 
     window.addEventListener("gamepadconnected", schedule);
     window.addEventListener("focus", schedule);
-    window.addEventListener("blur", stopScrolling);
+    function suspendControls() {
+      waitForRelease = true;
+      stopScrolling();
+    }
+
+    window.addEventListener("blur", suspendControls);
     document.addEventListener("visibilitychange", () => {
-      if (document.hidden) stopScrolling();
+      if (document.hidden) suspendControls();
       else schedule();
     });
     schedule();
@@ -1300,6 +1376,7 @@ import { normalizeMargins } from "./margins.js";
     document.addEventListener("fullscreenchange", handleFullscreenChange);
     document.addEventListener("webkitfullscreenchange", handleFullscreenChange);
     document.addEventListener("keydown", (event) => {
+      if ($("gamepadDialog").open) return;
       const interacting = event.target.matches("textarea, input, button, dialog") || (isInlineEditing && elements.promptContent.contains(event.target));
       if (event.code === "Space" && !interacting) { event.preventDefault(); togglePlayback(); }
       if (!interacting && event.key === "ArrowUp") { event.preventDefault(); changeSpeed(5); }
@@ -1346,7 +1423,7 @@ import { normalizeMargins } from "./margins.js";
   }
 
   bindEvents();
-  bindGamepadScroll();
+  bindGamepadControls();
   applyState();
   if (state.reverseScroll) requestAnimationFrame(() => {
     elements.stage.scrollTop = startScrollTop();

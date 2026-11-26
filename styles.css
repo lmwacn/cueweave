@@ -238,15 +238,26 @@ input[type="color"]::-webkit-color-swatch-wrapper { padding: 0; } input[type="co
 .dialog-close { width: 34px; height: 34px; border: 1px solid var(--line); border-radius: 8px; background: #171b24; color: #8e95a3; font-size: 20px; cursor: pointer; }
 .dialog-close:hover { color: white; border-color: rgba(255,255,255,.18); }
 #gamepadSettingsButton { font-size: 13px; white-space: nowrap; }
-.sync-dialog.gamepad-dialog { width: min(420px, calc(100vw - 20px)); }
+.sync-dialog.gamepad-dialog { width: min(560px, calc(100vw - 20px)); }
 .gamepad-dialog .dialog-header { flex: 0 0 auto; }
-.gamepad-settings { display: grid; gap: 12px; padding: 18px 20px 20px; overflow-y: auto; }
-.gamepad-settings p { margin: 0; color: #aab1bf; font-size: 13px; line-height: 1.55; }
-.gamepad-binding-row { display: grid; grid-template-columns: auto repeat(2, minmax(0, 1fr)); align-items: center; gap: 8px; font-size: 14px; }
-.gamepad-binding-row button { min-height: 42px; padding: 0 6px; }
+.gamepad-settings { min-height: 0; padding: 14px 20px; overflow-y: auto; }
+.gamepad-dialog p { margin: 0; color: #aab1bf; font-size: 13px; line-height: 1.55; }
+.gamepad-bindings { margin-top: 10px; }
+.gamepad-binding-row { display: grid; grid-template-columns: 8em minmax(0, 1fr); align-items: center; gap: 8px; padding: 8px 0; border-bottom: 1px solid var(--line); font-size: 14px; }
+.gamepad-action-controls { display: flex; flex-wrap: wrap; gap: 6px; }
+.gamepad-button-pair { display: inline-flex; max-width: 100%; }
+.gamepad-binding-row button { min-height: 36px; height: auto; padding: 4px 8px; }
+.gamepad-button-pair button:first-child { min-width: 0; border-radius: 9px 0 0 9px; }
+.gamepad-button-pair .gamepad-remove { min-width: 30px; border-left: 0; border-radius: 0 9px 9px 0; font-size: 16px; }
+.gamepad-binding-row .gamepad-add { border-style: dashed; }
+.gamepad-binding-row button:focus-visible { position: relative; z-index: 1; outline: 2px solid var(--accent); outline-offset: 2px; }
 .gamepad-binding-row button[aria-pressed="true"] { border-color: var(--accent); color: var(--accent-2); }
-.gamepad-settings #resetGamepadButton { justify-self: start; }
-.gamepad-settings .gamepad-status { min-height: 2.5em; }
+.gamepad-footer { display: flex; flex: 0 0 auto; align-items: center; justify-content: space-between; gap: 10px; padding: 12px 20px; border-top: 1px solid var(--line); }
+.gamepad-footer button { flex: 0 0 auto; white-space: nowrap; }
+
+@media (max-width: 440px) {
+  .gamepad-binding-row { grid-template-columns: minmax(0, 1fr); }
+}
 .sync-setup, .sync-room { min-height: 0; overflow-y: auto; padding: 22px; }
 .sync-choice-copy { margin-bottom: 18px; text-align: center; }
 .sync-choice-copy b { color: #e7e9ee; font-size: 18px; }

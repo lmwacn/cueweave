@@ -185,6 +185,8 @@ test("三种房间模式与四种设备用途执行正确权限矩阵", async (c
   assert.equal(editorPermissions.editScript, true);
   assert.equal(editorPermissions.editAppearance, true);
   assert.equal(editorPermissions.controlPlayback, false);
+  editor.send("state.patch", { patch: { scrollSpeed: 50 } });
+  assert.equal((await editor.next("error")).payload.code, "FORBIDDEN");
 
   const invitedEditor = await harness.client();
   const invitedEditorJoin = await join(invitedEditor, restrictedRoom.roomId, "editor", "受邀编辑", restrictedRoom.inviteTokens.editor);
@@ -195,9 +197,6 @@ test("三种房间模式与四种设备用途执行正确权限矩阵", async (c
   await editor.next("room.live", (message) => message.payload.liveLocked === true);
   editor.send("state.patch", { patch: { script: "直播中误改" }, baseScriptRevision: editorJoin.scriptRevision });
   assert.equal((await editor.next("error")).payload.code, "LIVE_LOCKED");
-  restrictedOwner.send("room.live", { liveLocked: false });
-  await editor.next("room.live", (message) => message.payload.liveLocked === false);
-
   const operator = await harness.client();
   const operatorJoin = await join(operator, restrictedRoom.roomId, "director");
   restrictedOwner.send("member.update", { deviceId: operatorJoin.self.deviceId, role: "operator" });
@@ -205,8 +204,15 @@ test("三种房间模式与四种设备用途执行正确权限矩阵", async (c
   assert.equal(operatorPermissions.editScript, false);
   assert.equal(operatorPermissions.controlPlayback, true);
   assert.equal(operatorPermissions.controlProgress, true);
+  operator.send("state.patch", { patch: { scrollSpeed: 50, fontSize: 88 } });
+  assert.equal((await operator.next("error")).payload.code, "FORBIDDEN");
+  operator.send("state.patch", { patch: { scrollSpeed: 55 } });
+  assert.equal((await restrictedOwner.next("state.patch")).payload.patch.scrollSpeed, 55);
+  assert.equal((await editor.next("state.patch")).payload.patch.scrollSpeed, 55);
   operator.send("playback.update", { action: "play", playing: true, progress: 0.1, speed: 30, extent: 900 });
   assert.equal((await restrictedOwner.next("playback.updated")).payload.speed, 30);
+  restrictedOwner.send("room.live", { liveLocked: false });
+  await editor.next("room.live", (message) => message.payload.liveLocked === false);
 
   restrictedOwner.send("room.mode", { mode: "director" });
   const directorEditor = await editor.next("members.updated", (message) => message.payload.mode === "director");

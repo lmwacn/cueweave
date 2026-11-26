@@ -181,20 +181,27 @@
           <button class="dialog-close" id="closeGamepadButton" type="button" aria-label="关闭手柄设置">×</button>
         </div>
         <div class="gamepad-settings">
-          <p>选择一个绑定位置，再按下想使用的手柄按键。已绑定的键会交换位置。</p>
-          <div class="gamepad-binding-row" role="group" aria-labelledby="gamepadUpLabel">
-            <span id="gamepadUpLabel">向上滚动</span>
-            <button class="button ghost" type="button" data-gamepad-binding></button>
-            <button class="button ghost" type="button" data-gamepad-binding></button>
-          </div>
-          <div class="gamepad-binding-row" role="group" aria-labelledby="gamepadDownLabel">
-            <span id="gamepadDownLabel">向下滚动</span>
-            <button class="button ghost" type="button" data-gamepad-binding></button>
-            <button class="button ghost" type="button" data-gamepad-binding></button>
-          </div>
+          <p>选择「添加按键」或点击已有按键，再按下手柄上的键。每个按键只能控制一个操作，重复绑定会移到新操作。</p>
+          <div class="gamepad-bindings" id="gamepadBindings"></div>
+        </div>
+        <div class="gamepad-footer">
           <p class="gamepad-status" id="gamepadStatus" role="status"></p>
           <button class="button ghost" id="resetGamepadButton" type="button">恢复默认</button>
         </div>
+        <template id="gamepadActionTemplate">
+          <div class="gamepad-binding-row" role="group">
+            <span class="gamepad-action-label"></span>
+            <div class="gamepad-action-controls">
+              <button class="button ghost gamepad-add" type="button">添加按键</button>
+            </div>
+          </div>
+        </template>
+        <template id="gamepadButtonTemplate">
+          <span class="gamepad-button-pair">
+            <button class="button ghost" type="button"></button>
+            <button class="button ghost gamepad-remove" type="button">×</button>
+          </span>
+        </template>
       </dialog>
 
       <dialog class="editor-dialog" id="editorDialog" aria-labelledby="editorDialogTitle">

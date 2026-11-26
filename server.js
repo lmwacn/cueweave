@@ -454,14 +454,15 @@ async function loadRooms() {
   }
 }
 
-function requirePermission(ws, key) {
+function requirePermission(ws, ...keys) {
   const room = rooms.get(ws.context?.roomId);
   const member = room?.members.get(ws.context?.deviceId);
   if (!room || !member) {
     send(ws, "error", { code: "NOT_IN_ROOM", message: "请先加入房间" });
     return null;
   }
-  if (!permissions(room, member)[key]) {
+  const granted = permissions(room, member);
+  if (keys.some((key) => !granted[key])) {
     send(ws, "error", { code: "FORBIDDEN", message: "当前设备没有执行此操作的权限", snapshot: roomSnapshot(room, member) });
     return null;
   }
@@ -608,15 +609,17 @@ function handleJoin(ws, payload) {
 
 function handleStatePatch(ws, payload) {
   const patchKeys = Object.keys(payload.patch || {});
+  if (!patchKeys.length) return;
   const includesScript = patchKeys.includes("script");
-  const includesAppearance = patchKeys.some((key) => key !== "script");
-  const context = requirePermission(ws, includesScript ? "editScript" : "editAppearance");
+  const includesAppearance = patchKeys.some((key) => key !== "script" && key !== "scrollSpeed");
+  const required = [];
+  if (includesScript) required.push("editScript");
+  if (includesAppearance) required.push("editAppearance");
+  if (patchKeys.includes("scrollSpeed")) required.push("controlPlayback");
+  const context = requirePermission(ws, ...required);
   if (!context) return;
-  if (context.room.liveLocked) {
+  if (context.room.liveLocked && (includesScript || includesAppearance)) {
     return send(ws, "error", { code: "LIVE_LOCKED", message: "直播进行中，结束直播后才能修改文稿和画面", snapshot: roomSnapshot(context.room, context.member) });
-  }
-  if (includesAppearance && !permissions(context.room, context.member).editAppearance) {
-    return send(ws, "error", { code: "FORBIDDEN", message: "当前设备没有修改画面设置的权限", snapshot: roomSnapshot(context.room, context.member) });
   }
   const baseScriptRevision = Number(payload.baseScriptRevision);
   if (includesScript && (!Number.isInteger(baseScriptRevision) || baseScriptRevision !== context.room.scriptRevision)) {
