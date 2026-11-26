@@ -772,19 +772,14 @@ import { normalizeMargins } from "./margins.js";
       saveBindings(`gamepad-${action.id}-${button}`);
     }
 
-    function openSettings() {
+    $("gamepadSettingsButton").addEventListener("click", () => {
+      closeAppearancePopover();
+      elements.appearanceButton.focus();
       capture = null;
       notice = "";
       renderBindings();
       dialog.showModal();
       schedule();
-    }
-
-    $("gamepadSettingsButton").addEventListener("click", openSettings);
-    $("mobileGamepadSettingsButton").addEventListener("click", () => {
-      closeMobileTransportMenu();
-      $("mobileMoreButton").focus();
-      openSettings();
     });
     $("closeGamepadButton").addEventListener("click", () => dialog.close());
     dialog.addEventListener("cancel", (event) => {

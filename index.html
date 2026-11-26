@@ -94,10 +94,11 @@
                 <input id="followRoomMirror" type="checkbox" role="switch" />
                 <i></i>
               </label>
-              <div class="segmented" aria-label="镜像与滚动设置">
+              <div class="segmented" role="group" aria-label="镜像、滚动与手柄设置">
                 <button id="mirrorHorizontal" type="button" aria-pressed="false"><span>↔</span> 左右镜像</button>
                 <button id="mirrorVertical" type="button" aria-pressed="false"><span>↕</span> 上下镜像</button>
-                <button class="scroll-direction-button" id="reverseScroll" type="button" aria-pressed="false" title="文字从上方出现并向下滚动"><span>⇣</span> 滚动翻转</button>
+                <button id="reverseScroll" type="button" aria-pressed="false" title="文字从上方出现并向下滚动"><span>⇣</span> 滚动翻转</button>
+                <button id="gamepadSettingsButton" type="button" aria-haspopup="dialog">手柄设置</button>
               </div>
             </div>
         </div>
@@ -159,7 +160,6 @@
               <output for="scrollSpeed" id="scrollSpeedValue"></output>
             </div>
             <div class="transport-actions">
-              <button id="gamepadSettingsButton" type="button" aria-haspopup="dialog">手柄设置</button>
               <button id="backToTopButton" type="button" title="回到开头（R）">↥<span>回到开头</span></button>
               <span class="divider"></span>
               <button id="miniFocusButton" type="button" title="隐藏设置（F）">◧<span>隐藏设置</span></button>
@@ -168,7 +168,6 @@
             <div class="mobile-transport-menu hidden" id="mobileTransportMenu" role="menu">
               <button id="mobileBackToTopButton" type="button" role="menuitem">↥ 回到开头</button>
               <button id="mobileFocusButton" type="button" role="menuitem">◧ 专注模式</button>
-              <button id="mobileGamepadSettingsButton" type="button" role="menuitem" aria-haspopup="dialog">手柄设置</button>
             </div>
           </div>
           <p class="shortcuts"><kbd>Space</kbd> 播放 / 暂停　 <kbd>↑</kbd><kbd>↓</kbd> 调速　 <kbd>R</kbd> 回到开头　 <kbd>F</kbd> 专注模式　 <span id="screenAwakeStatus"></span></p>
