@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="theme-color" content="#090b10" />
     <title>CueWeave · 流光提词器</title>
-    <link rel="stylesheet" href="/styles.css?v=20261118-1" />
+    <link rel="stylesheet" href="/styles.css?v=20261127-1" />
   </head>
   <body>
     <div class="app-shell" id="appShell">
@@ -94,11 +94,11 @@
                 <input id="followRoomMirror" type="checkbox" role="switch" />
                 <i></i>
               </label>
-              <div class="segmented" role="group" aria-label="镜像、滚动与手柄设置">
+              <div class="segmented" role="group" aria-label="镜像、滚动与遥控器设置">
                 <button id="mirrorHorizontal" type="button" aria-pressed="false"><span>↔</span> 左右镜像</button>
                 <button id="mirrorVertical" type="button" aria-pressed="false"><span>↕</span> 上下镜像</button>
                 <button id="reverseScroll" type="button" aria-pressed="false" title="文字从上方出现并向下滚动"><span>⇣</span> 滚动翻转</button>
-                <button id="gamepadSettingsButton" type="button" aria-haspopup="dialog">手柄设置</button>
+                <button id="gamepadSettingsButton" type="button" aria-haspopup="dialog">遥控器设置</button>
               </div>
             </div>
         </div>
@@ -176,11 +176,19 @@
 
       <dialog class="sync-dialog gamepad-dialog" id="gamepadDialog" aria-labelledby="gamepadDialogTitle">
         <div class="dialog-header">
-          <h1 id="gamepadDialogTitle">手柄设置</h1>
-          <button class="dialog-close" id="closeGamepadButton" type="button" aria-label="关闭手柄设置">×</button>
+          <h1 id="gamepadDialogTitle">遥控器设置</h1>
+          <button class="dialog-close" id="closeGamepadButton" type="button" aria-label="关闭遥控器设置">×</button>
+        </div>
+        <div class="remote-device-settings">
+          <label for="remoteDeviceType">遥控设备</label>
+          <select id="remoteDeviceType">
+            <option value="gamepad">游戏手柄</option>
+            <option value="touch">触摸遥控器</option>
+          </select>
         </div>
         <div class="gamepad-settings">
-          <p>选择「添加按键」或点击已有按键，再按下手柄上的键。每个按键只能控制一个操作，重复绑定会移到新操作。</p>
+          <button class="button ghost hidden" id="connectTouchRemoteButton" type="button">连接触摸遥控器</button>
+          <p>点击「添加按键」或已有按键，再按下设备上的实体键。重复绑定会把按键移到新操作。</p>
           <div class="gamepad-bindings" id="gamepadBindings"></div>
         </div>
         <div class="gamepad-footer">
@@ -341,6 +349,6 @@
       </dialog>
     </div>
     <script src="/sync-client.js?v=20260813-3"></script>
-    <script type="module" src="/app.js?v=20261118-1"></script>
+    <script type="module" src="/app.js?v=20261127-1"></script>
   </body>
 </html>

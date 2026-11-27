@@ -1,11 +1,12 @@
 import { normalizeMargins } from "./margins.js";
+import { createTouchRemoteReader, touchscreenUsage } from "./touch-remote.js";
 (() => {
   "use strict";
 
   const STORAGE_KEY = "cueweave-teleprompter-v4";
   const LOCAL_VIEW_KEY = "cueweave-local-view-v4";
   const GAMEPAD_BINDINGS_KEY = "cueweave-gamepad-bindings-v1";
-  const GAMEPAD_ACTIONS = [
+  const REMOTE_ACTIONS = [
     { id: "scrollUp", label: "向上滚动", defaults: [0, 12] },
     { id: "scrollDown", label: "向下滚动", defaults: [1, 13] },
     { id: "togglePlayback", label: "播放 / 暂停", run: togglePlayback },
@@ -655,7 +656,7 @@ import { normalizeMargins } from "./margins.js";
   }
 
   function defaultGamepadBindings() {
-    return Object.fromEntries(GAMEPAD_ACTIONS.map(({ id, defaults = [] }) => [id, [...defaults]]));
+    return Object.fromEntries(REMOTE_ACTIONS.map(({ id, defaults = [] }) => [id, [...defaults]]));
   }
 
   function loadGamepadBindings() {
@@ -664,7 +665,7 @@ import { normalizeMargins } from "./margins.js";
       const saved = JSON.parse(localStorage.getItem(GAMEPAD_BINDINGS_KEY));
       const bindings = Array.isArray(saved) && saved.length === 4
         ? { ...defaults, scrollUp: saved.slice(0, 2), scrollDown: saved.slice(2) }
-        : Object.fromEntries(GAMEPAD_ACTIONS.map(({ id }) => [id, saved?.[id] ?? defaults[id]]));
+        : Object.fromEntries(REMOTE_ACTIONS.map(({ id }) => [id, saved?.[id] ?? defaults[id]]));
       const groups = Object.values(bindings);
       if (groups.every(Array.isArray)) {
         const buttons = groups.flat();
@@ -675,26 +676,72 @@ import { normalizeMargins } from "./margins.js";
     return defaults;
   }
 
-  function bindGamepadControls() {
+  function bindRemoteControls() {
     const dialog = $("gamepadDialog");
+    const type = $("remoteDeviceType");
     const list = $("gamepadBindings");
     const status = $("gamepadStatus");
-    const available = window.isSecureContext && typeof navigator.getGamepads === "function";
-    let bindings = loadGamepadBindings();
+    const connect = $("connectTouchRemoteButton");
+    const hid = navigator.hid;
+    const canUseGamepad = typeof navigator.getGamepads === "function";
+    const gestureLabels = {
+      tap: "轻点", swipeUp: "上滑", swipeDown: "下滑", swipeLeft: "左滑", swipeRight: "右滑"
+    };
+
+    function defaultTouchBindings() {
+      const bindings = Object.fromEntries(REMOTE_ACTIONS.map(({ id }) => [id, []]));
+      bindings.togglePlayback.push("tap");
+      bindings.scrollUp.push("swipeDown");
+      bindings.scrollDown.push("swipeUp");
+      return bindings;
+    }
+
+    let gamepadBindings = loadGamepadBindings();
+    let touchBindings = defaultTouchBindings();
+    const savedTouch = localView.touchRemoteBindings;
+    if (savedTouch && typeof savedTouch === "object") {
+      touchBindings = Object.fromEntries(REMOTE_ACTIONS.map(({ id }) => [id, []]));
+      for (const gesture of Object.keys(gestureLabels)) {
+        const actionId = savedTouch[gesture];
+        if (Object.hasOwn(touchBindings, actionId)) touchBindings[actionId].push(gesture);
+      }
+    }
+
+    type.value = localView.remoteType === "touch" ? "touch" : "gamepad";
+    const isTouch = () => type.value === "touch";
+    const activeBindings = () => isTouch() ? touchBindings : gamepadBindings;
     let capture = null;
-    let pressed = [];
-    let gamepad = null;
-    let waitForRelease = false;
     let notice = "";
+    let gamepad = null;
+    let pressed = [];
+    let waitForRelease = false;
     let frame = null;
     let previousTime = null;
     let remainder = 0;
+    let touchDevice = null;
+    let touchReader = null;
+    let touchScroll = null;
+    let busy = false;
+    let connectionAttempt = 0;
+    let touchError = "";
+
+    function buttonLabel(button) {
+      if (isTouch()) return gestureLabels[button];
+      const standard = !gamepad || gamepad.mapping === "standard";
+      return (standard && GAMEPAD_BUTTON_LABELS[button]) || `按钮 ${button + 1}`;
+    }
 
     function renderStatus() {
       const message = !window.isSecureContext ? "请通过 HTTPS 或本机 localhost 打开页面。"
-        : !available ? "当前浏览器无法读取手柄。"
-        : capture ? `${capture.action.label}：请按下要绑定的手柄按键。`
-        : notice || (gamepad ? "手柄已连接。" : "连接手柄后，按任意键激活。");
+        : capture && !busy ? `${capture.action.label}：请按下要绑定的按键。`
+        : isTouch()
+          ? !hid ? "此浏览器不支持连接触摸遥控器。请使用桌面 Chrome 或 Edge。"
+            : busy ? "正在处理遥控器连接…"
+            : touchError || notice || (touchDevice
+              ? `${touchDevice.productName || "触摸遥控器"} 已连接。`
+              : "在系统中配对遥控器，然后在此连接。")
+          : !canUseGamepad ? "当前浏览器无法读取手柄。"
+            : notice || (gamepad ? "手柄已连接。" : "连接手柄后，按任意键激活。");
       if (status.textContent !== message) status.textContent = message;
     }
 
@@ -705,32 +752,38 @@ import { normalizeMargins } from "./margins.js";
     }
 
     function renderBindings(focusId = document.activeElement?.id) {
+      const bindings = activeBindings();
+      const canCapture = window.isSecureContext && (isTouch() ? hid && !busy : canUseGamepad);
+      connect.classList.toggle("hidden", !isTouch());
+      connect.disabled = !window.isSecureContext || !hid || busy || Boolean(touchDevice);
+      const captureId = capture?.control.id;
       const template = $("gamepadActionTemplate");
-      const rows = GAMEPAD_ACTIONS.map((action) => {
+      const rows = REMOTE_ACTIONS.map((action) => {
         const row = template.content.firstElementChild.cloneNode(true);
         const title = row.querySelector(".gamepad-action-label");
         const controls = row.querySelector(".gamepad-action-controls");
-        title.id = `gamepad-${action.id}-label`;
+        title.id = `remote-${action.id}-label`;
         title.textContent = action.label;
         row.setAttribute("aria-labelledby", title.id);
 
         function captureButton(control, button, label) {
-          control.id = `gamepad-${action.id}-${button ?? "add"}`;
+          control.id = `remote-${action.id}-${button ?? "add"}`;
           control.setAttribute("aria-label", label);
           control.setAttribute("aria-pressed", "false");
-          control.disabled = !available;
+          control.disabled = !canCapture;
           control.addEventListener("click", () => {
+            touchReader?.cancel();
             capture = capture?.control === control ? null : { action, button, control };
             notice = "";
             updateCapture();
+            if (capture && isTouch() && !touchDevice) connectTouchRemote();
           });
         }
 
         const add = controls.querySelector("button");
         captureButton(add, null, `添加按键：${action.label}`);
         for (const button of bindings[action.id]) {
-          const standardLabel = !gamepad || gamepad.mapping === "standard" ? GAMEPAD_BUTTON_LABELS[button] : null;
-          const label = standardLabel ?? `按钮 ${button + 1}`;
+          const label = buttonLabel(button);
           const pair = $("gamepadButtonTemplate").content.firstElementChild.cloneNode(true);
           const [rebind, remove] = pair.querySelectorAll("button");
           rebind.textContent = label;
@@ -746,15 +799,25 @@ import { normalizeMargins } from "./margins.js";
         return row;
       });
       list.replaceChildren(...rows);
+      if (capture) {
+        capture.control = $(captureId);
+        capture.control.setAttribute("aria-pressed", "true");
+      }
       if (focusId && list.contains($(focusId))) $(focusId).focus();
       renderStatus();
     }
 
     function saveBindings(focusId) {
       capture = null;
+      notice = "已保存到当前浏览器。";
       try {
-        localStorage.setItem(GAMEPAD_BINDINGS_KEY, JSON.stringify(bindings));
-        notice = "已保存到当前浏览器。";
+        if (isTouch()) {
+          localView.touchRemoteBindings = Object.fromEntries(Object.entries(touchBindings)
+            .flatMap(([action, buttons]) => buttons.map(button => [button, action])));
+          localStorage.setItem(LOCAL_VIEW_KEY, JSON.stringify(localView));
+        } else {
+          localStorage.setItem(GAMEPAD_BINDINGS_KEY, JSON.stringify(gamepadBindings));
+        }
       } catch {
         notice = "当前会话已应用，浏览器未能保存设置。";
       }
@@ -763,34 +826,127 @@ import { normalizeMargins } from "./margins.js";
 
     function acceptButton(button) {
       const { action, button: previous } = capture;
+      const bindings = activeBindings();
       for (const id of Object.keys(bindings)) {
         bindings[id] = bindings[id].filter((other) => other !== button || id === action.id);
       }
       const assigned = bindings[action.id];
       if (previous !== null && previous !== button) assigned.splice(assigned.indexOf(previous), 1);
       if (!assigned.includes(button)) assigned.push(button);
-      saveBindings(`gamepad-${action.id}-${button}`);
+      saveBindings(`remote-${action.id}-${button}`);
     }
 
-    $("gamepadSettingsButton").addEventListener("click", () => {
-      closeAppearancePopover();
-      elements.appearanceButton.focus();
-      capture = null;
+    function scrollStage(distance) {
+      elements.stage.scrollTop += isVerticallyMirrored() ? -distance : distance;
+    }
+
+    function stopTouchScrolling() {
+      if (!touchScroll) return;
+      cancelAnimationFrame(touchScroll.frame);
+      touchScroll = null;
+      finishManualScroll();
+    }
+
+    function scrollTouchStep(direction) {
+      if (!hasPermission("controlProgress") || !state.script.trim()) return;
+      const { lineHeight } = getLayoutMetrics();
+      const stage = elements.stage;
+      const from = stage.scrollTop;
+      const distance = direction * lineHeight * (isVerticallyMirrored() ? -1 : 1);
+      const target = Math.max(0, Math.min(stage.scrollHeight - stage.clientHeight, (touchScroll?.target ?? from) + distance));
+      if (touchScroll) cancelAnimationFrame(touchScroll.frame);
+      else beginManualScroll();
+      const started = performance.now();
+
+      function move(now) {
+        const fraction = Math.max(0, Math.min(1, (now - started) / 200));
+        stage.scrollTop = from + (target - from) * (1 - (1 - fraction) ** 2);
+        if (fraction < 1) {
+          touchScroll.frame = requestAnimationFrame(move);
+        } else {
+          touchScroll = null;
+          finishManualScroll();
+        }
+      }
+
+      touchScroll = { target, frame: requestAnimationFrame(move) };
+    }
+
+    function receiveTouchReport(event) {
+      if (!isTouch()) return;
+      const enabled = !document.hidden && document.hasFocus()
+        && !isInlineEditing && (dialog.open || !document.querySelector("dialog[open]"));
+      const gesture = touchReader?.read(event, enabled);
+      if (!gesture) return;
+      if (dialog.open) {
+        if (capture) acceptButton(gesture);
+        else {
+          notice = `检测到${buttonLabel(gesture)}。`;
+          renderStatus();
+        }
+        return;
+      }
+
+      const action = REMOTE_ACTIONS.find(({ id }) => touchBindings[id].includes(gesture));
+      if (!action) return;
+      if (action.run) {
+        action.run();
+      } else {
+        scrollTouchStep(action.id === "scrollUp" ? -1 : 1);
+      }
+    }
+
+    async function connectTouchRemote() {
+      if (!isTouch() || !hid || busy || touchDevice) return;
+      const attempt = connectionAttempt;
       notice = "";
+      touchError = "";
+      busy = true;
       renderBindings();
-      dialog.showModal();
-      schedule();
-    });
-    $("closeGamepadButton").addEventListener("click", () => dialog.close());
-    dialog.addEventListener("cancel", (event) => {
-      if (!capture) return;
-      event.preventDefault();
+      try {
+        const [device] = await hid.requestDevice({ filters: [touchscreenUsage] });
+        if (!device || attempt !== connectionAttempt) return;
+        const reader = createTouchRemoteReader(device.collections);
+        if (!reader) {
+          touchError = "此设备未提供可识别的单指触摸输入。";
+          return;
+        }
+        await device.open();
+        if (attempt !== connectionAttempt) {
+          await device.close();
+          return;
+        }
+        touchDevice = device;
+        touchReader = reader;
+        device.addEventListener("inputreport", receiveTouchReport);
+      } catch (error) {
+        touchError = error.name === "NotAllowedError"
+          ? "浏览器无法打开此设备。请用独立的桌面 Chrome 或 Edge 重试，并检查系统的输入设备权限。"
+          : "连接遥控器失败。请确认设备仍已配对，再试一次。";
+      } finally {
+        busy = false;
+        if (!touchDevice && attempt === connectionAttempt) capture = null;
+        renderBindings(capture?.control.id);
+      }
+    }
+
+    connect.addEventListener("click", connectTouchRemote);
+
+    function clearTouchDevice() {
+      const device = touchDevice;
+      device?.removeEventListener("inputreport", receiveTouchReport);
+      touchDevice = null;
+      touchReader = null;
+      stopTouchScrolling();
+      return device;
+    }
+
+    hid?.addEventListener("disconnect", ({ device }) => {
+      if (device !== touchDevice) return;
+      clearTouchDevice();
       capture = null;
-      updateCapture();
-    });
-    $("resetGamepadButton").addEventListener("click", () => {
-      bindings = defaultGamepadBindings();
-      saveBindings();
+      touchError = "遥控器已断开。请重新连接。";
+      renderBindings();
     });
 
     function stopScrolling() {
@@ -802,7 +958,7 @@ import { normalizeMargins } from "./margins.js";
 
     function sample(timestamp) {
       frame = null;
-      if (document.hidden || !document.hasFocus()) {
+      if (isTouch() || document.hidden || !document.hasFocus()) {
         stopScrolling();
         return;
       }
@@ -831,11 +987,11 @@ import { normalizeMargins } from "./margins.js";
       }
       if (waitForRelease && pressed.some(Boolean)) return;
       waitForRelease = false;
-      for (const { id, run } of GAMEPAD_ACTIONS) {
-        if (run && bindings[id].some((button) => pressed[button] && !lastPressed[button])) run();
+      for (const { id, run } of REMOTE_ACTIONS) {
+        if (run && gamepadBindings[id].some((button) => pressed[button] && !lastPressed[button])) run();
       }
-      const up = bindings.scrollUp.some((button) => pressed[button]);
-      const down = bindings.scrollDown.some((button) => pressed[button]);
+      const up = gamepadBindings.scrollUp.some((button) => pressed[button]);
+      const down = gamepadBindings.scrollDown.some((button) => pressed[button]);
       const direction = Number(down) - Number(up);
       if (!direction || !hasPermission("controlProgress") || !state.script.trim()) {
         stopScrolling();
@@ -845,26 +1001,87 @@ import { normalizeMargins } from "./margins.js";
       if (previousTime === null || !manualScrollActive) beginManualScroll();
       const distance = previousTime === null ? 1 : localScrollSpeed() * Math.min((timestamp - previousTime) / 1000, 0.05);
       previousTime = timestamp;
-      const scrollDirection = isVerticallyMirrored() ? -direction : direction;
       // 累积亚像素位移，避免高刷新率下每帧位移被取整为零。
-      remainder += scrollDirection * distance;
+      remainder += direction * distance;
       const pixels = Math.trunc(remainder);
       remainder -= pixels;
-      if (pixels) elements.stage.scrollTop += pixels;
+      if (pixels) scrollStage(pixels);
       finishManualScroll();
     }
 
     function schedule() {
-      if (available && frame === null) frame = requestAnimationFrame(sample);
+      if (window.isSecureContext && canUseGamepad && !isTouch() && frame === null) {
+        frame = requestAnimationFrame(sample);
+      }
     }
 
-    window.addEventListener("gamepadconnected", schedule);
-    window.addEventListener("focus", schedule);
     function suspendControls() {
       waitForRelease = true;
+      touchReader?.cancel();
+      stopTouchScrolling();
       stopScrolling();
     }
 
+    type.addEventListener("change", async () => {
+      localView.remoteType = type.value;
+      saveLocalView();
+      capture = null;
+      notice = "";
+      touchError = "";
+      suspendControls();
+      if (isTouch()) {
+        if (frame !== null) cancelAnimationFrame(frame);
+        frame = null;
+      } else {
+        connectionAttempt++;
+        schedule();
+      }
+      const device = !isTouch() && clearTouchDevice();
+      if (device) busy = true;
+      renderBindings();
+      if (!device) return;
+      try {
+        await device.close();
+      } catch {
+        touchError = "关闭设备连接失败。";
+      } finally {
+        busy = false;
+        renderBindings();
+      }
+    });
+
+    $("gamepadSettingsButton").addEventListener("click", () => {
+      closeAppearancePopover();
+      elements.appearanceButton.focus();
+      notice = "";
+      touchReader?.cancel();
+      stopTouchScrolling();
+      renderBindings();
+      dialog.showModal();
+      schedule();
+    });
+    $("closeGamepadButton").addEventListener("click", () => dialog.close());
+    dialog.addEventListener("cancel", (event) => {
+      if (!capture) return;
+      event.preventDefault();
+      capture = null;
+      touchReader?.cancel();
+      updateCapture();
+    });
+    dialog.addEventListener("close", () => {
+      capture = null;
+      touchReader?.cancel();
+    });
+    $("resetGamepadButton").addEventListener("click", () => {
+      if (isTouch()) touchBindings = defaultTouchBindings();
+      else gamepadBindings = defaultGamepadBindings();
+      saveBindings();
+    });
+
+    elements.stage.addEventListener("pointerdown", stopTouchScrolling, { passive: true });
+    elements.stage.addEventListener("wheel", stopTouchScrolling, { passive: true });
+    window.addEventListener("gamepadconnected", schedule);
+    window.addEventListener("focus", schedule);
     window.addEventListener("blur", suspendControls);
     document.addEventListener("visibilitychange", () => {
       if (document.hidden) suspendControls();
@@ -1418,7 +1635,7 @@ import { normalizeMargins } from "./margins.js";
   }
 
   bindEvents();
-  bindGamepadControls();
+  bindRemoteControls();
   applyState();
   if (state.reverseScroll) requestAnimationFrame(() => {
     elements.stage.scrollTop = startScrollTop();

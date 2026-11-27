@@ -35,7 +35,7 @@ let droppedBroadcasts = 0;
 const connectionAttempts = new Map();
 const qrAttempts = new Map();
 const qrCache = new Map();
-const publicFiles = new Set(["/index.html", "/app.js", "/sync-client.js", "/styles.css", "/margins.js"]);
+const publicFiles = new Set(["/index.html", "/app.js", "/sync-client.js", "/styles.css", "/margins.js", "/touch-remote.js"]);
 
 const stateKeys = new Set([
   "script", "fontSize", "lineHeight", "letterSpacing", "contentWidth", "marginLeft", "marginRight", "marginsLinked",

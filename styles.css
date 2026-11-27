@@ -238,6 +238,9 @@ input[type="color"]::-webkit-color-swatch-wrapper { padding: 0; } input[type="co
 .dialog-close:hover { color: white; border-color: rgba(255,255,255,.18); }
 .sync-dialog.gamepad-dialog { width: min(560px, calc(100vw - 20px)); }
 .gamepad-dialog .dialog-header { flex: 0 0 auto; }
+.remote-device-settings { display: flex; flex: 0 0 auto; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 12px 20px; border-bottom: 1px solid var(--line); font-size: 14px; }
+.remote-device-settings select { flex: 1 1 10em; min-width: 0; padding: 7px 9px; border: 1px solid var(--line); border-radius: 8px; background: #171b24; color: var(--text); font: inherit; }
+#connectTouchRemoteButton { margin-bottom: 10px; }
 .gamepad-settings { min-height: 0; padding: 14px 20px; overflow-y: auto; }
 .gamepad-dialog p { margin: 0; color: #aab1bf; font-size: 13px; line-height: 1.55; }
 .gamepad-bindings { margin-top: 10px; }
